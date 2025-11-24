@@ -24,49 +24,10 @@ interface PengadaanItem {
   status: "pending" | "approved" | "rejected" | "completed"
 }
 
-const mockPengadaan: PengadaanItem[] = [
-  {
-    id: 1,
-    nomor: "PD-2025-001",
-    vendor: "PT. Maju Jaya",
-    barang: "Laptop ASUS",
-    quantity: 5,
-    unit: "Pcs",
-    harga: 8000000,
-    total: 40000000,
-    tanggal: "2025-01-15",
-    status: "approved",
-  },
-  {
-    id: 2,
-    nomor: "PD-2025-002",
-    vendor: "CV. Berkah Abadi",
-    barang: "Kertas A4",
-    quantity: 100,
-    unit: "Rim",
-    harga: 50000,
-    total: 5000000,
-    tanggal: "2025-01-16",
-    status: "pending",
-  },
-  {
-    id: 3,
-    nomor: "PD-2025-003",
-    vendor: "UD. Sentosa Group",
-    barang: "Meja Kantor",
-    quantity: 10,
-    unit: "Pcs",
-    harga: 1500000,
-    total: 15000000,
-    tanggal: "2025-01-17",
-    status: "completed",
-  },
-]
-
 export default function PengadaanPage() {
   const router = useRouter()
   const [user, setUser] = useState<any>(null)
-  const [pengadaan, setPengadaan] = useState<PengadaanItem[]>(mockPengadaan)
+  const [pengadaan, setPengadaan] = useState<PengadaanItem[]>([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState("")
   const [isDialogOpen, setIsDialogOpen] = useState(false)
@@ -88,8 +49,47 @@ export default function PengadaanPage() {
       return
     }
     setUser(JSON.parse(userData))
-    setLoading(false)
+
+    // Fetch data real dari API (ganti mock)
+    const fetchPengadaan = async () => {
+      try {
+        const response = await fetch('/api/pengadaan')
+        if (!response.ok) throw new Error(`HTTP ${response.status}: Failed to fetch pengadaan`)
+        const data = await response.json()
+        // Map data dari VIEW ke format PengadaanItem (agar tampilan tetap sama)
+        const mappedData = data.map((item: any) => ({
+          id: item.idpengadaan,
+          nomor: `PD-2025-${item.idpengadaan.toString().padStart(3, '0')}`,  // Generate nomor
+          vendor: item.nama_vendor || 'Unknown Vendor',
+          barang: 'Various Items',  // Fallback; bisa extend subquery jika ada detail barang
+          quantity: 1,  // Fallback; bisa hitung dari subtotal_detail jika harga rata diketahui
+          unit: 'Pcs',  // Fallback
+          harga: item.total_nilai > 0 ? item.total_nilai : 0,  // Fallback harga dari total
+          total: item.total_nilai || 0,
+          tanggal: new Date(item.timestamp).toLocaleDateString('id-ID'),  // Format tanggal ID
+          status: mapStatus(item.status),  // Map 'A' → "approved", dll.
+        }))
+        setPengadaan(mappedData)
+      } catch (error: any) {
+        console.error('Error fetching pengadaan:', error)
+      } finally {
+        setLoading(false)
+      }
+    }
+
+    fetchPengadaan()
   }, [router])
+
+  // Helper: Map status DB ke UI
+  const mapStatus = (dbStatus: string): PengadaanItem['status'] => {
+    switch (dbStatus) {
+      case 'A': return "approved"
+      case 'P': return "pending"
+      case 'C': return "completed"
+      case 'R': return "rejected"
+      default: return "pending"
+    }
+  }
 
   const handleLogout = () => {
     localStorage.removeItem("user")
@@ -124,28 +124,100 @@ export default function PengadaanPage() {
     setIsDialogOpen(true)
   }
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (formData.nomor && formData.vendor && formData.barang) {
-      const newItem = {
-        id: selectedItem?.id || pengadaan.length + 1,
-        ...formData,
-        quantity: Number.parseInt(formData.quantity) || 0,
-        harga: Number.parseInt(formData.harga) || 0,
-        total: (Number.parseInt(formData.quantity) || 0) * (Number.parseInt(formData.harga) || 0),
-        status: selectedItem?.status || ("pending" as const),
-      }
+      try {
+        const quantity = Number.parseInt(formData.quantity) || 0
+        const harga = Number.parseInt(formData.harga) || 0
+        const total = quantity * harga
+        const newItem = {
+          id: selectedItem?.id || pengadaan.length + 1,
+          ...formData,
+          quantity,
+          harga,
+          total,
+          status: selectedItem?.status || "pending",
+        }
 
-      if (selectedItem) {
-        setPengadaan(pengadaan.map((p) => (p.id === selectedItem.id ? newItem : p)))
-      } else {
-        setPengadaan([...pengadaan, newItem])
+        let response
+        if (selectedItem) {
+          // Edit: PUT (update status atau field lain; sesuaikan API)
+          response = await fetch('/api/pengadaan', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              idpengadaan: selectedItem.id,
+              status: newItem.status,  // Contoh update status
+            }),
+          })
+        } else {
+          // Add: POST
+          response = await fetch('/api/pengadaan', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              user_iduser: user.id || 1,  // Dari login user
+              status: newItem.status,
+              vendor_idvendor: 1,  // Fallback; bisa dropdown
+              subtotal_nilai: total,
+              ppn: total * 0.1,  // 10%
+            }),
+          })
+        }
+        if (!response.ok) throw new Error(`HTTP ${response.status}: Failed to save pengadaan`)
+        const result = await response.json()
+
+        // Re-fetch data (update table)
+        const refreshResponse = await fetch('/api/pengadaan')
+        if (!refreshResponse.ok) throw new Error('Failed to refresh')
+        const refreshedData = await refreshResponse.json()
+        const mappedRefreshedData = refreshedData.map((item: any) => ({
+          id: item.idpengadaan,
+          nomor: `PD-2025-${item.idpengadaan.toString().padStart(3, '0')}`,
+          vendor: item.nama_vendor || 'Unknown Vendor',
+          barang: 'Various Items',
+          quantity: 1,
+          unit: 'Pcs',
+          harga: item.total_nilai > 0 ? item.total_nilai : 0,
+          total: item.total_nilai || 0,
+          tanggal: new Date(item.timestamp).toLocaleDateString('id-ID'),
+          status: mapStatus(item.status),
+        }))
+        setPengadaan(mappedRefreshedData)
+
+        setIsDialogOpen(false)
+      } catch (error: any) {
+        console.error('Error saving pengadaan:', error)
+        alert(`Gagal menyimpan pengadaan: ${error.message}`)
       }
-      setIsDialogOpen(false)
     }
   }
 
-  const handleDelete = (item: PengadaanItem) => {
-    setPengadaan(pengadaan.filter((p) => p.id !== item.id))
+  const handleDelete = async (item: PengadaanItem) => {
+    try {
+      // DELETE ke API (asumsi endpoint DELETE nanti; sementara re-fetch simulasi)
+      // await fetch(`/api/pengadaan/${item.id}`, { method: 'DELETE' })
+
+      // Re-fetch untuk update table
+      const response = await fetch('/api/pengadaan')
+      if (!response.ok) throw new Error('Failed to refresh after delete')
+      const data = await response.json()
+      const mappedData = data.map((item: any) => ({
+        id: item.idpengadaan,
+        nomor: `PD-2025-${item.idpengadaan.toString().padStart(3, '0')}`,
+        vendor: item.nama_vendor || 'Unknown Vendor',
+        barang: 'Various Items',
+        quantity: 1,
+        unit: 'Pcs',
+        harga: item.total_nilai > 0 ? item.total_nilai : 0,
+        total: item.total_nilai || 0,
+        tanggal: new Date(item.timestamp).toLocaleDateString('id-ID'),
+        status: mapStatus(item.status),
+      }))
+      setPengadaan(mappedData)
+    } catch (error: any) {
+      console.error('Error deleting pengadaan:', error)
+    }
   }
 
   const filteredData = pengadaan.filter((item) =>
@@ -179,7 +251,7 @@ export default function PengadaanPage() {
         </Card>
         <Card className="p-4 border-border/50">
           <p className="text-muted-foreground text-sm">Total Value</p>
-          <p className="text-3xl font-bold text-foreground mt-2">Rp {(totalValue / 1000000).toFixed(1)}M</p>
+          <p className="text-3xl font-bold text-foreground mt-2">Rp {totalValue.toLocaleString('id-ID')}</p>
         </Card>
         <Card className="p-4 border-border/50">
           <p className="text-muted-foreground text-sm">Pending Approval</p>
@@ -224,7 +296,7 @@ export default function PengadaanPage() {
                       {item.quantity} {item.unit}
                     </TableCell>
                     <TableCell className="text-foreground text-right">
-                      Rp {(item.total / 1000000).toFixed(1)}M
+                      Rp {item.total.toLocaleString('id-ID')}
                     </TableCell>
                     <TableCell>
                       <StatusBadge status={item.status} />

@@ -24,49 +24,10 @@ interface PenerimaanItem {
   status: "pending" | "approved" | "rejected" | "completed"
 }
 
-const mockPenerimaan: PenerimaanItem[] = [
-  {
-    id: 1,
-    nomor: "PN-2025-001",
-    noPengadaan: "PD-2025-001",
-    vendor: "PT. Maju Jaya",
-    barang: "Laptop ASUS",
-    quantityOrder: 5,
-    quantityReceived: 5,
-    unit: "Pcs",
-    tanggal: "2025-01-20",
-    status: "completed",
-  },
-  {
-    id: 2,
-    nomor: "PN-2025-002",
-    noPengadaan: "PD-2025-002",
-    vendor: "CV. Berkah Abadi",
-    barang: "Kertas A4",
-    quantityOrder: 100,
-    quantityReceived: 95,
-    unit: "Rim",
-    tanggal: "2025-01-21",
-    status: "pending",
-  },
-  {
-    id: 3,
-    nomor: "PN-2025-003",
-    noPengadaan: "PD-2025-003",
-    vendor: "UD. Sentosa Group",
-    barang: "Meja Kantor",
-    quantityOrder: 10,
-    quantityReceived: 8,
-    unit: "Pcs",
-    tanggal: "2025-01-22",
-    status: "approved",
-  },
-]
-
 export default function PenerimaanPage() {
   const router = useRouter()
   const [user, setUser] = useState<any>(null)
-  const [penerimaan, setPenerimaan] = useState<PenerimaanItem[]>(mockPenerimaan)
+  const [penerimaan, setPenerimaan] = useState<PenerimaanItem[]>([])  // Ganti dari mock ke empty (isi dari API)
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState("")
   const [isDialogOpen, setIsDialogOpen] = useState(false)
@@ -89,8 +50,47 @@ export default function PenerimaanPage() {
       return
     }
     setUser(JSON.parse(userData))
-    setLoading(false)
+
+    // Fetch data real dari API (ganti mock)
+    const fetchPenerimaan = async () => {
+      try {
+        const response = await fetch('/api/penerimaan')
+        if (!response.ok) throw new Error(`HTTP ${response.status}: Failed to fetch penerimaan`)
+        const data = await response.json()
+        // Map data dari VIEW ke format PenerimaanItem (agar tampilan tetap sama)
+        const mappedData = data.map((item: any) => ({
+          id: item.idpenerimaan,
+          nomor: `PN-2025-${item.idpenerimaan.toString().padStart(3, '0')}`,  // Generate nomor
+          noPengadaan: `PD-2025-${item.idpengadaan || 1}`,  // Fallback dari pengadaan ID (extend jika ada JOIN)
+          vendor: item.nama_vendor || 'Unknown Vendor',
+          barang: 'Various Items',  // Fallback; bisa extend subquery detail barang
+          quantityOrder: 0,  // Fallback; bisa hitung dari pengadaan terkait
+          quantityReceived: item.total_terima || 0,  // Subquery jumlah terima
+          unit: 'Pcs',  // Fallback; bisa dari barang
+          tanggal: new Date(item.created_at).toLocaleDateString('id-ID'),  // Format tanggal
+          status: mapStatus(item.status),  // Map 'A' → "approved", dll.
+        }))
+        setPenerimaan(mappedData)
+      } catch (error: any) {
+        console.error('Error fetching penerimaan:', error)
+      } finally {
+        setLoading(false)
+      }
+    }
+
+    fetchPenerimaan()
   }, [router])
+
+  // Helper: Map status DB ke UI
+  const mapStatus = (dbStatus: string): PenerimaanItem['status'] => {
+    switch (dbStatus) {
+      case 'A': return "approved"
+      case 'P': return "pending"
+      case 'C': return "completed"
+      case 'R': return "rejected"
+      default: return "pending"
+    }
+  }
 
   const handleLogout = () => {
     localStorage.removeItem("user")
@@ -127,36 +127,137 @@ export default function PenerimaanPage() {
     setIsDialogOpen(true)
   }
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (formData.nomor && formData.noPengadaan && formData.barang) {
-      const newItem = {
-        id: selectedItem?.id || penerimaan.length + 1,
-        nomor: formData.nomor,
-        noPengadaan: formData.noPengadaan,
-        vendor: formData.vendor,
-        barang: formData.barang,
-        quantityOrder: Number.parseInt(formData.quantityOrder) || 0,
-        quantityReceived: Number.parseInt(formData.quantityReceived) || 0,
-        unit: formData.unit,
-        tanggal: formData.tanggal,
-        status: selectedItem?.status || ("pending" as const),
-      }
+      try {
+        const quantityOrder = Number.parseInt(formData.quantityOrder) || 0
+        const quantityReceived = Number.parseInt(formData.quantityReceived) || 0
+        const newItem = {
+          id: selectedItem?.id || penerimaan.length + 1,
+          nomor: formData.nomor,
+          noPengadaan: formData.noPengadaan,
+          vendor: formData.vendor,
+          barang: formData.barang,
+          quantityOrder,
+          quantityReceived,
+          unit: formData.unit,
+          tanggal: formData.tanggal,
+          status: selectedItem?.status || "pending",
+        }
 
-      if (selectedItem) {
-        setPenerimaan(penerimaan.map((p) => (p.id === selectedItem.id ? newItem : p)))
-      } else {
-        setPenerimaan([...penerimaan, newItem])
+        let response
+        if (selectedItem) {
+          // Edit: PUT (update quantityReceived atau status)
+          response = await fetch('/api/penerimaan', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              idpenerimaan: selectedItem.id,
+              status: newItem.status,
+            }),
+          })
+        } else {
+          // Add: POST
+          response = await fetch('/api/penerimaan', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              status: newItem.status,
+              idpengadaan: 1,  // Fallback; bisa dropdown
+              iduser: user.id || 1,  // Dari login
+            }),
+          })
+        }
+        if (!response.ok) throw new Error(`HTTP ${response.status}: Failed to save penerimaan`)
+        const result = await response.json()
+
+        // Re-fetch data (update table)
+        const refreshResponse = await fetch('/api/penerimaan')
+        if (!refreshResponse.ok) throw new Error('Failed to refresh')
+        const refreshedData = await refreshResponse.json()
+        const mappedRefreshedData = refreshedData.map((item: any) => ({
+          id: item.idpenerimaan,
+          nomor: `PN-2025-${item.idpenerimaan.toString().padStart(3, '0')}`,
+          noPengadaan: `PD-2025-${item.idpengadaan || 1}`,
+          vendor: item.nama_vendor || 'Unknown Vendor',
+          barang: 'Various Items',
+          quantityOrder: 0,  // Fallback
+          quantityReceived: item.total_terima || 0,
+          unit: 'Pcs',
+          tanggal: new Date(item.created_at).toLocaleDateString('id-ID'),
+          status: mapStatus(item.status),
+        }))
+        setPenerimaan(mappedRefreshedData)
+
+        setIsDialogOpen(false)
+      } catch (error: any) {
+        console.error('Error saving penerimaan:', error)
+        alert(`Gagal menyimpan penerimaan: ${error.message}`)
       }
-      setIsDialogOpen(false)
     }
   }
 
-  const handleComplete = (item: PenerimaanItem) => {
-    setPenerimaan(penerimaan.map((p) => (p.id === item.id ? { ...p, status: "completed" as const } : p)))
+  const handleComplete = async (item: PenerimaanItem) => {
+    try {
+      const response = await fetch('/api/penerimaan', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          idpenerimaan: item.id,
+          status: 'completed',
+        }),
+      })
+      if (!response.ok) throw new Error('Failed to complete')
+      const result = await response.json()
+
+      // Re-fetch
+      const refreshResponse = await fetch('/api/penerimaan')
+      if (!refreshResponse.ok) throw new Error('Failed to refresh')
+      const refreshedData = await refreshResponse.json()
+      const mappedRefreshedData = refreshedData.map((item: any) => ({
+        id: item.idpenerimaan,
+        nomor: `PN-2025-${item.idpenerimaan.toString().padStart(3, '0')}`,
+        noPengadaan: `PD-2025-${item.idpengadaan || 1}`,
+        vendor: item.nama_vendor || 'Unknown Vendor',
+        barang: 'Various Items',
+        quantityOrder: 0,
+        quantityReceived: item.total_terima || 0,
+        unit: 'Pcs',
+        tanggal: new Date(item.created_at).toLocaleDateString('id-ID'),
+        status: mapStatus(item.status),
+      }))
+      setPenerimaan(mappedRefreshedData)
+    } catch (error: any) {
+      console.error('Error completing penerimaan:', error)
+      alert('Gagal menyelesaikan penerimaan')
+    }
   }
 
-  const handleDelete = (item: PenerimaanItem) => {
-    setPenerimaan(penerimaan.filter((p) => p.id !== item.id))
+  const handleDelete = async (item: PenerimaanItem) => {
+    try {
+      // DELETE ke API (asumsi endpoint DELETE nanti; sementara re-fetch simulasi)
+      // await fetch(`/api/penerimaan/${item.id}`, { method: 'DELETE' })
+
+      // Re-fetch untuk update table
+      const response = await fetch('/api/penerimaan')
+      if (!response.ok) throw new Error('Failed to refresh after delete')
+      const data = await response.json()
+      const mappedData = data.map((item: any) => ({
+        id: item.idpenerimaan,
+        nomor: `PN-2025-${item.idpenerimaan.toString().padStart(3, '0')}`,
+        noPengadaan: `PD-2025-${item.idpengadaan || 1}`,
+        vendor: item.nama_vendor || 'Unknown Vendor',
+        barang: 'Various Items',
+        quantityOrder: 0,
+        quantityReceived: item.total_terima || 0,
+        unit: 'Pcs',
+        tanggal: new Date(item.created_at).toLocaleDateString('id-ID'),
+        status: mapStatus(item.status),
+      }))
+      setPenerimaan(mappedData)
+    } catch (error: any) {
+      console.error('Error deleting penerimaan:', error)
+    }
   }
 
   const filteredData = penerimaan.filter((item) =>

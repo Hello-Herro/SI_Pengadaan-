@@ -7,18 +7,29 @@ import { DataTable } from "@/components/data-table"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 
 export default function BarangPage() {
   const router = useRouter()
   const [user, setUser] = useState<any>(null)
-  const [barang, setBarang] = useState<any[]>([])  // Ganti dari mock ke empty array (akan diisi dari API)
+  const [barang, setBarang] = useState<any[]>([])
+  const [satuanList, setSatuanList] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadingSatuan, setLoadingSatuan] = useState(false)
   const [isDialogOpen, setIsDialogOpen] = useState(false)
   const [formData, setFormData] = useState({
     name: "",
     category: "",
-    stock: "",
+    harga: "",
     unit: "",
+    idsatuan: "",
+    status: "1",  // Default aktif (1)
   })
 
   useEffect(() => {
@@ -29,19 +40,19 @@ export default function BarangPage() {
     }
     setUser(JSON.parse(userData))
 
-    // Fetch data real dari API (ganti mock)
     const fetchBarang = async () => {
       try {
         const response = await fetch('/api/barang')
         if (!response.ok) throw new Error('Failed to fetch barang')
         const data = await response.json()
-        // Map data dari VIEW ke format mock (agar tampilan tetap sama)
         const mappedData = data.map((item: any) => ({
           id: item.idbarang,
           name: item.nama,
-          category: item.jenis || 'General',  // Map 'jenis' ke category; fallback 'General'
-          stock: item.stok_sisa || item.stok || 0,  // Prioritaskan subquery stok_sisa
+          category: item.jenis || 'General',
+          stock: item.stok_aktual || 0,
           unit: item.nama_satuan || 'Pcs',
+          status: item.status === 1 ? 'Aktif' : 'Non-Aktif',
+          harga: item.harga || 0,
         }))
         setBarang(mappedData)
       } catch (error: any) {
@@ -51,7 +62,22 @@ export default function BarangPage() {
       }
     }
 
+    const fetchSatuan = async () => {
+      setLoadingSatuan(true)
+      try {
+        const response = await fetch('/api/satuan')
+        if (!response.ok) throw new Error('Failed to fetch satuan')
+        const data = await response.json()
+        setSatuanList(data)
+      } catch (error: any) {
+        console.error('Error fetching satuan:', error)
+      } finally {
+        setLoadingSatuan(false)
+      }
+    }
+
     fetchBarang()
+    fetchSatuan()
   }, [router])
 
   const handleLogout = () => {
@@ -60,62 +86,94 @@ export default function BarangPage() {
   }
 
   const handleAddNew = () => {
-    setFormData({ name: "", category: "", stock: "", unit: "" })
+    setFormData({ name: "", category: "", harga: "", unit: "", idsatuan: "", status: "1" })
     setIsDialogOpen(true)
   }
 
   const handleSave = async () => {
-    if (formData.name && formData.category) {
+    if (formData.name && formData.category && formData.idsatuan && formData.status !== "") {
       try {
-        // POST ke API untuk tambah barang
         const response = await fetch('/api/barang', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             nama: formData.name,
-            jenis: formData.category,  // Map category ke jenis
-            harga: 0,  // Default; bisa tambah field di form jika perlu
-            stok: Number.parseInt(formData.stock) || 0,
-            idsatuan: 1,  // Default idsatuan=1 (Pcs); bisa tambah dropdown
+            jenis: formData.category,
+            harga: Number(formData.harga) || 0,
+            idsatuan: Number(formData.idsatuan),
+            status: Number(formData.status),  // Kirim status (1 atau 0)
           }),
         })
         if (!response.ok) throw new Error('Failed to save')
         const result = await response.json()
 
-        // Re-fetch data setelah sukses (update table otomatis)
+        // Re-fetch
         const refreshResponse = await fetch('/api/barang')
         const refreshedData = await refreshResponse.json()
         const mappedRefreshedData = refreshedData.map((item: any) => ({
           id: item.idbarang,
           name: item.nama,
           category: item.jenis || 'General',
-          stock: item.stok_sisa || item.stok || 0,
+          stock: item.stok_aktual || 0,
           unit: item.nama_satuan || 'Pcs',
+          status: item.status === 1 ? 'Aktif' : 'Non-Aktif',
+          harga: item.harga || 0,
         }))
         setBarang(mappedRefreshedData)
 
         setIsDialogOpen(false)
-        setFormData({ name: "", category: "", stock: "", unit: "" })
+        setFormData({ name: "", category: "", harga: "", unit: "", idsatuan: "", status: "1" })
       } catch (error: any) {
         console.error('Error saving barang:', error)
-        alert('Gagal menambahkan barang')  // Sederhana error handling
+        alert('Gagal menambahkan barang')
       }
+    }
+  }
+
+  const handleToggleStatus = async (item: any) => {
+    try {
+      const response = await fetch('/api/barang', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          idbarang: item.id,
+        }),
+      })
+      if (!response.ok) throw new Error('Failed to toggle status')
+      const result = await response.json()
+
+      // Re-fetch
+      const refreshResponse = await fetch('/api/barang')
+      const refreshedData = await refreshResponse.json()
+      const mappedRefreshedData = refreshedData.map((item: any) => ({
+        id: item.idbarang,
+        name: item.nama,
+        category: item.jenis || 'General',
+        stock: item.stok_aktual || 0,
+        unit: item.nama_satuan || 'Pcs',
+        status: item.status === 1 ? 'Aktif' : 'Non-Aktif',
+        harga: item.harga || 0,
+      }))
+      setBarang(mappedRefreshedData)
+    } catch (error: any) {
+      console.error('Error toggling status:', error)
+      alert('Gagal mengubah status')
     }
   }
 
   const handleDelete = async (item: any) => {
     try {
-      // Asumsi tambah DELETE endpoint di route.ts nanti; sementara skip atau implement
-      // Contoh: await fetch(`/api/barang/${item.id}`, { method: 'DELETE' })
-      // Re-fetch setelah delete
+      // Asumsi tambah DELETE endpoint; sementara re-fetch
       const response = await fetch('/api/barang')
       const data = await response.json()
       const mappedData = data.map((item: any) => ({
         id: item.idbarang,
         name: item.nama,
         category: item.jenis || 'General',
-        stock: item.stok_sisa || item.stok || 0,
+        stock: item.stok_aktual || 0,
         unit: item.nama_satuan || 'Pcs',
+        status: item.status === 1 ? 'Aktif' : 'Non-Aktif',
+        harga: item.harga || 0,
       }))
       setBarang(mappedData)
     } catch (error: any) {
@@ -123,7 +181,7 @@ export default function BarangPage() {
     }
   }
 
-  if (loading) {
+  if (loading || loadingSatuan) {
     return (
       <div className="min-h-screen bg-background flex items-center justify-center">
         <div className="text-muted-foreground">Loading...</div>
@@ -142,10 +200,34 @@ export default function BarangPage() {
     >
       <DataTable
         columns={[
+          { header: "ID Barang", accessor: "id" },
           { header: "Name", accessor: "name" },
           { header: "Category", accessor: "category" },
           { header: "Stock", accessor: "stock" },
           { header: "Unit", accessor: "unit" },
+          { header: "Status", accessor: "status" },
+          { header: "Harga", accessor: "harga" },
+          {
+            header: "Actions",
+            cell: ({ row }) => (
+              <div className="flex gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => handleToggleStatus(row.original)}  // Call toggle
+                >
+                  {row.original.status === 'Aktif' ? 'Non-Aktifkan' : 'Aktifkan'}
+                </Button>
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => handleDelete(row.original)}
+                >
+                  Delete
+                </Button>
+              </div>
+            ),
+          },
         ]}
         data={barang}
         onDelete={handleDelete}
@@ -177,30 +259,63 @@ export default function BarangPage() {
               />
             </div>
             <div>
-              <label className="text-sm font-medium text-foreground">Stock</label>
+              <label className="text-sm font-medium text-foreground">Harga</label>
               <Input
-                placeholder="Stock quantity"
+                placeholder="Price"
                 type="number"
-                value={formData.stock}
-                onChange={(e) => setFormData({ ...formData, stock: e.target.value })}
+                value={formData.harga}
+                onChange={(e) => setFormData({ ...formData, harga: e.target.value })}
                 className="mt-1 bg-input border-border"
               />
             </div>
             <div>
               <label className="text-sm font-medium text-foreground">Unit</label>
-              <Input
-                placeholder="Unit (e.g., Pcs, Rim, Box)"
-                value={formData.unit}
-                onChange={(e) => setFormData({ ...formData, unit: e.target.value })}
-                className="mt-1 bg-input border-border"
-              />
+              <Select
+                value={formData.idsatuan}
+                onValueChange={(value) => {
+                  const selectedSatuan = satuanList.find(s => s.idsatuan.toString() === value)
+                  setFormData({ 
+                    ...formData, 
+                    idsatuan: value, 
+                    unit: selectedSatuan ? selectedSatuan.nama_satuan : ''
+                  })
+                }}
+              >
+                <SelectTrigger className="mt-1 bg-input border-border">
+                  <SelectValue placeholder="Pilih unit (satuan)" />
+                </SelectTrigger>
+                <SelectContent>
+                  {satuanList.map((satuan: any) => (
+                    <SelectItem key={satuan.idsatuan} value={satuan.idsatuan.toString()}>
+                      {satuan.nama_satuan}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div>
+              <label className="text-sm font-medium text-foreground">Status</label>
+              <Select
+                value={formData.status}
+                onValueChange={(value) => setFormData({ ...formData, status: value })}
+              >
+                <SelectTrigger className="mt-1 bg-input border-border">
+                  <SelectValue placeholder="Pilih status" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="1">Aktif</SelectItem>
+                  <SelectItem value="0">Non-Aktif</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setIsDialogOpen(false)}>
               Cancel
             </Button>
-            <Button onClick={handleSave}>Save Item</Button>
+            <Button onClick={handleSave} disabled={!formData.idsatuan || !formData.status}>
+              Save Item
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
