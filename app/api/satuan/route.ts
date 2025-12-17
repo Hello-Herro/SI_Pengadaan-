@@ -31,3 +31,22 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Failed to create satuan" }, { status: 500 })
   }
 }
+
+export async function PUT(request: Request) {
+  try {
+    const body = await request.json()
+    const { idsatuan } = body
+    if (!idsatuan) {
+      return NextResponse.json({ error: "ID satuan wajib" }, { status: 400 })
+    }
+    // Call SP untuk toggle status
+    const result = await query(`CALL sp_toggle_status_satuan(?)`, [idsatuan])
+    const newStatus = result[0][0].new_status
+    const updatedRows = await query(`SELECT * FROM view_satuan_lengkap WHERE idsatuan = ?`, [idsatuan])
+    const updatedData = updatedRows[0] || null
+    return NextResponse.json({ new_status: newStatus, data: updatedData, message: "Status satuan berhasil diubah" }, { status: 200 })
+  } catch (error: any) {
+    console.error("[Satuan API] Error updating status satuan:", error.message)
+    return NextResponse.json({ error: "Failed to update status satuan" }, { status: 500 })
+  }
+}

@@ -1,429 +1,358 @@
-"use client"
+'use client'
 
-import { useState, useEffect } from "react"
-import { useRouter } from "next/navigation"
-import { MasterDataLayout } from "@/components/master-data-layout"
-import { Card } from "@/components/ui/card"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { StatusBadge } from "@/components/status-badge"
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { Trash2, Eye, Search } from "lucide-react"
+import { useState, useEffect } from 'react'
+import { useRouter } from 'next/navigation'
+import { MasterDataLayout } from '@/components/master-data-layout'
+import { Card } from '@/components/ui/card'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { StatusBadge } from '@/components/status-badge'
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter
+} from '@/components/ui/dialog'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow
+} from '@/components/ui/table'
+import { Trash2, Eye, Search, Check, X } from 'lucide-react'
 
-interface PengadaanItem {
+interface PengadaanRow {
   id: number
   nomor: string
   vendor: string
   barang: string
   quantity: number
   unit: string
-  harga: number
   total: number
   tanggal: string
-  status: "pending" | "approved" | "rejected" | "completed"
+  status: 'pending' | 'approved' | 'rejected' | 'completed'
 }
 
-export default function PengadaanPage() {
+export default function PengadaanPage () {
   const router = useRouter()
-  const [user, setUser] = useState<any>(null)
-  const [pengadaan, setPengadaan] = useState<PengadaanItem[]>([])
-  const [loading, setLoading] = useState(true)
-  const [search, setSearch] = useState("")
-  const [isDialogOpen, setIsDialogOpen] = useState(false)
-  const [selectedItem, setSelectedItem] = useState<PengadaanItem | null>(null)
-  const [formData, setFormData] = useState({
-    nomor: "",
-    vendor: "",
-    barang: "",
-    quantity: "",
-    unit: "",
-    harga: "",
-    tanggal: "",
-  })
 
+  const [user, setUser] = useState<any>(null)
+  const [rows, setRows] = useState<PengadaanRow[]>([])
+  const [vendors, setVendors] = useState<any[]>([])
+  const [barangs, setBarangs] = useState<any[]>([])
+
+  const [loading, setLoading] = useState(true)
+  const [search, setSearch] = useState('')
+  const [isDialogOpen, setIsDialogOpen] = useState(false)
+
+  const [vendorId, setVendorId] = useState('')
+  const [items, setItems] = useState<{ idbarang: string; jumlah: number }[]>([])
+
+  /* ================= INIT ================= */
   useEffect(() => {
-    const userData = localStorage.getItem("user")
+    const userData = localStorage.getItem('user')
     if (!userData) {
-      router.push("/login")
+      router.push('/login')
       return
     }
-    setUser(JSON.parse(userData))
 
-    // Fetch data real dari API (ganti mock)
-    const fetchPengadaan = async () => {
-      try {
-        const response = await fetch('/api/pengadaan')
-        if (!response.ok) throw new Error(`HTTP ${response.status}: Failed to fetch pengadaan`)
-        const data = await response.json()
-        // Map data dari VIEW ke format PengadaanItem (agar tampilan tetap sama)
-        const mappedData = data.map((item: any) => ({
-          id: item.idpengadaan,
-          nomor: `PD-2025-${item.idpengadaan.toString().padStart(3, '0')}`,  // Generate nomor
-          vendor: item.nama_vendor || 'Unknown Vendor',
-          barang: 'Various Items',  // Fallback; bisa extend subquery jika ada detail barang
-          quantity: 1,  // Fallback; bisa hitung dari subtotal_detail jika harga rata diketahui
-          unit: 'Pcs',  // Fallback
-          harga: item.total_nilai > 0 ? item.total_nilai : 0,  // Fallback harga dari total
-          total: item.total_nilai || 0,
-          tanggal: new Date(item.timestamp).toLocaleDateString('id-ID'),  // Format tanggal ID
-          status: mapStatus(item.status),  // Map 'A' → "approved", dll.
-        }))
-        setPengadaan(mappedData)
-      } catch (error: any) {
-        console.error('Error fetching pengadaan:', error)
-      } finally {
-        setLoading(false)
-      }
-    }
+    const parsedUser = JSON.parse(userData)
+    setUser(parsedUser)
 
-    fetchPengadaan()
+    Promise.all([
+      fetch('/api/pengadaan').then(r => r.json()),
+      fetch('/api/vendor').then(r => r.json()),
+      fetch('/api/barang').then(r => r.json())
+    ])
+      .then(([pengadaan, vendor, barang]) => {
+        setRows(mapViewToTable(pengadaan))
+        setVendors(vendor)
+        setBarangs(barang)
+      })
+      .finally(() => setLoading(false))
   }, [router])
 
-  // Helper: Map status DB ke UI
-  const mapStatus = (dbStatus: string): PengadaanItem['status'] => {
-    switch (dbStatus) {
-      case 'A': return "approved"
-      case 'P': return "pending"
-      case 'C': return "completed"
-      case 'R': return "rejected"
-      default: return "pending"
+  /* ================= HELPERS ================= */
+  const mapStatus = (s: string) => {
+    switch (s) {
+      case 'A': return 'approved'
+      case 'P': return 'pending'
+      case 'R': return 'rejected'
+      case 'C': return 'completed'
+      default: return 'pending'
     }
   }
 
-  const handleLogout = () => {
-    localStorage.removeItem("user")
-    router.push("/login")
+  const mapViewToTable = (data: any[]): PengadaanRow[] =>
+    data.map(item => ({
+      id: item.idpengadaan,
+      nomor: `PD-${item.idpengadaan.toString().padStart(4, '0')}`,
+      vendor: item.nama_vendor,
+      barang: 'Multiple Items',
+      quantity: Number(item.total_qty ?? 0),
+      unit: 'Item',
+      total: Number(item.total_nilai ?? 0),
+      tanggal: new Date(item.timestamp).toLocaleDateString('id-ID'),
+      status: mapStatus(item.status)
+    }))
+
+  const refreshTable = async () => {
+    const res = await fetch('/api/pengadaan')
+    const data = await res.json()
+    setRows(mapViewToTable(data))
   }
 
+  /* ================= ACTIONS ================= */
   const handleAddNew = () => {
-    setSelectedItem(null)
-    setFormData({
-      nomor: "",
-      vendor: "",
-      barang: "",
-      quantity: "",
-      unit: "",
-      harga: "",
-      tanggal: "",
-    })
-    setIsDialogOpen(true)
-  }
-
-  const handleView = (item: PengadaanItem) => {
-    setSelectedItem(item)
-    setFormData({
-      nomor: item.nomor,
-      vendor: item.vendor,
-      barang: item.barang,
-      quantity: item.quantity.toString(),
-      unit: item.unit,
-      harga: item.harga.toString(),
-      tanggal: item.tanggal,
-    })
+    setVendorId('')
+    setItems([])
     setIsDialogOpen(true)
   }
 
   const handleSave = async () => {
-    if (formData.nomor && formData.vendor && formData.barang) {
-      try {
-        const quantity = Number.parseInt(formData.quantity) || 0
-        const harga = Number.parseInt(formData.harga) || 0
-        const total = quantity * harga
-        const newItem = {
-          id: selectedItem?.id || pengadaan.length + 1,
-          ...formData,
-          quantity,
-          harga,
-          total,
-          status: selectedItem?.status || "pending",
-        }
+    if (!vendorId) return alert('Vendor wajib dipilih')
+    if (items.length === 0) return alert('Minimal 1 barang')
 
-        let response
-        if (selectedItem) {
-          // Edit: PUT (update status atau field lain; sesuaikan API)
-          response = await fetch('/api/pengadaan', {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              idpengadaan: selectedItem.id,
-              status: newItem.status,  // Contoh update status
-            }),
-          })
-        } else {
-          // Add: POST
-          response = await fetch('/api/pengadaan', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              user_iduser: user.id || 1,  // Dari login user
-              status: newItem.status,
-              vendor_idvendor: 1,  // Fallback; bisa dropdown
-              subtotal_nilai: total,
-              ppn: total * 0.1,  // 10%
-            }),
-          })
-        }
-        if (!response.ok) throw new Error(`HTTP ${response.status}: Failed to save pengadaan`)
-        const result = await response.json()
-
-        // Re-fetch data (update table)
-        const refreshResponse = await fetch('/api/pengadaan')
-        if (!refreshResponse.ok) throw new Error('Failed to refresh')
-        const refreshedData = await refreshResponse.json()
-        const mappedRefreshedData = refreshedData.map((item: any) => ({
-          id: item.idpengadaan,
-          nomor: `PD-2025-${item.idpengadaan.toString().padStart(3, '0')}`,
-          vendor: item.nama_vendor || 'Unknown Vendor',
-          barang: 'Various Items',
-          quantity: 1,
-          unit: 'Pcs',
-          harga: item.total_nilai > 0 ? item.total_nilai : 0,
-          total: item.total_nilai || 0,
-          tanggal: new Date(item.timestamp).toLocaleDateString('id-ID'),
-          status: mapStatus(item.status),
-        }))
-        setPengadaan(mappedRefreshedData)
-
-        setIsDialogOpen(false)
-      } catch (error: any) {
-        console.error('Error saving pengadaan:', error)
-        alert(`Gagal menyimpan pengadaan: ${error.message}`)
-      }
-    }
-  }
-
-  const handleDelete = async (item: PengadaanItem) => {
-    try {
-      // DELETE ke API (asumsi endpoint DELETE nanti; sementara re-fetch simulasi)
-      // await fetch(`/api/pengadaan/${item.id}`, { method: 'DELETE' })
-
-      // Re-fetch untuk update table
-      const response = await fetch('/api/pengadaan')
-      if (!response.ok) throw new Error('Failed to refresh after delete')
-      const data = await response.json()
-      const mappedData = data.map((item: any) => ({
-        id: item.idpengadaan,
-        nomor: `PD-2025-${item.idpengadaan.toString().padStart(3, '0')}`,
-        vendor: item.nama_vendor || 'Unknown Vendor',
-        barang: 'Various Items',
-        quantity: 1,
-        unit: 'Pcs',
-        harga: item.total_nilai > 0 ? item.total_nilai : 0,
-        total: item.total_nilai || 0,
-        tanggal: new Date(item.timestamp).toLocaleDateString('id-ID'),
-        status: mapStatus(item.status),
+    const payload = {
+      user_iduser: user.id,
+      vendor_idvendor: Number(vendorId),
+      items: items.map(i => ({
+        idbarang: Number(i.idbarang),
+        jumlah: Number(i.jumlah)
       }))
-      setPengadaan(mappedData)
-    } catch (error: any) {
-      console.error('Error deleting pengadaan:', error)
     }
+
+    const res = await fetch('/api/pengadaan', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    })
+
+    if (!res.ok) {
+      const err = await res.json()
+      return alert(err.error)
+    }
+
+    setIsDialogOpen(false)
+    refreshTable()
   }
 
-  const filteredData = pengadaan.filter((item) =>
-    Object.values(item).some((value) => value && value.toString().toLowerCase().includes(search.toLowerCase())),
+  const handleApproveReject = async (
+    id: number,
+    status: 'A' | 'R'
+  ) => {
+    const confirmMsg =
+      status === 'A'
+        ? 'Approve pengadaan ini?'
+        : 'Reject pengadaan ini?'
+
+    if (!confirm(confirmMsg)) return
+
+    const res = await fetch('/api/pengadaan', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idpengadaan: id, status })
+    })
+
+    if (!res.ok) {
+      const err = await res.json()
+      return alert(err.error || 'Gagal update status')
+    }
+
+    refreshTable()
+  }
+
+  const filtered = rows.filter(r =>
+    Object.values(r).some(v =>
+      v?.toString().toLowerCase().includes(search.toLowerCase())
+    )
   )
 
-  const totalValue = filteredData.reduce((sum, item) => sum + item.total, 0)
+  const totalValue = filtered.reduce((s, r) => s + r.total, 0)
 
   if (loading) {
-    return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
-        <div className="text-muted-foreground">Loading...</div>
-      </div>
-    )
+    return <div className='min-h-screen flex items-center justify-center'>Loading…</div>
   }
 
   return (
     <MasterDataLayout
-      title="Pengadaan (Procurement)"
-      description="Manage procurement requests and approvals"
+      title='Pengadaan (Procurement)'
+      description='Manage procurement requests and approvals'
       role={user?.role}
       userName={user?.name}
-      onLogout={handleLogout}
+      onLogout={() => {
+        localStorage.removeItem('user')
+        router.push('/login')
+      }}
       onAddNew={handleAddNew}
     >
-      {/* Summary Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
-        <Card className="p-4 border-border/50">
-          <p className="text-muted-foreground text-sm">Total Requests</p>
-          <p className="text-3xl font-bold text-foreground mt-2">{filteredData.length}</p>
+      {/* SUMMARY */}
+      <div className='grid grid-cols-1 md:grid-cols-3 gap-4 mb-6'>
+        <Card className='p-4'>
+          <p className='text-sm text-muted-foreground'>Total Pengadaan</p>
+          <p className='text-3xl font-bold'>{filtered.length}</p>
         </Card>
-        <Card className="p-4 border-border/50">
-          <p className="text-muted-foreground text-sm">Total Value</p>
-          <p className="text-3xl font-bold text-foreground mt-2">Rp {totalValue.toLocaleString('id-ID')}</p>
+        <Card className='p-4'>
+          <p className='text-sm text-muted-foreground'>Total Nilai</p>
+          <p className='text-3xl font-bold'>
+            Rp {totalValue.toLocaleString('id-ID')}
+          </p>
         </Card>
-        <Card className="p-4 border-border/50">
-          <p className="text-muted-foreground text-sm">Pending Approval</p>
-          <p className="text-3xl font-bold text-yellow-600 mt-2">
-            {filteredData.filter((p) => p.status === "pending").length}
+        <Card className='p-4'>
+          <p className='text-sm text-muted-foreground'>Pending</p>
+          <p className='text-3xl font-bold text-yellow-600'>
+            {filtered.filter(f => f.status === 'pending').length}
           </p>
         </Card>
       </div>
 
-      {/* Search and Table */}
-      <Card className="border-border/50">
-        <div className="p-4 border-b border-border/50 flex items-center gap-2">
-          <Search className="size-4 text-muted-foreground" />
+      {/* TABLE */}
+      <Card>
+        <div className='p-4 flex gap-2'>
+          <Search className='size-4 text-muted-foreground' />
           <Input
-            placeholder="Search..."
+            placeholder='Search...'
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="max-w-sm bg-background border-border"
+            onChange={e => setSearch(e.target.value)}
+            className='max-w-sm'
           />
         </div>
-        <div className="overflow-x-auto">
-          <Table>
-            <TableHeader>
-              <TableRow className="border-border/50">
-                <TableHead className="text-foreground font-semibold">No. Pengadaan</TableHead>
-                <TableHead className="text-foreground font-semibold">Vendor</TableHead>
-                <TableHead className="text-foreground font-semibold">Barang</TableHead>
-                <TableHead className="text-foreground font-semibold text-right">Qty</TableHead>
-                <TableHead className="text-foreground font-semibold text-right">Total</TableHead>
-                <TableHead className="text-foreground font-semibold">Status</TableHead>
-                <TableHead className="text-foreground font-semibold">Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {filteredData.length > 0 ? (
-                filteredData.map((item) => (
-                  <TableRow key={item.id} className="border-border/50 hover:bg-secondary/30">
-                    <TableCell className="text-foreground font-medium">{item.nomor}</TableCell>
-                    <TableCell className="text-foreground">{item.vendor}</TableCell>
-                    <TableCell className="text-foreground">{item.barang}</TableCell>
-                    <TableCell className="text-foreground text-right">
-                      {item.quantity} {item.unit}
-                    </TableCell>
-                    <TableCell className="text-foreground text-right">
-                      Rp {item.total.toLocaleString('id-ID')}
-                    </TableCell>
-                    <TableCell>
-                      <StatusBadge status={item.status} />
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-2">
-                        <Button variant="ghost" size="sm" onClick={() => handleView(item)} title="View/Edit">
-                          <Eye className="size-4" />
+
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>No</TableHead>
+              <TableHead>Vendor</TableHead>
+              <TableHead>Barang</TableHead>
+              <TableHead className='text-right'>Qty</TableHead>
+              <TableHead className='text-right'>Total</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead>Aksi</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {filtered.map(r => (
+              <TableRow key={r.id}>
+                <TableCell>{r.nomor}</TableCell>
+                <TableCell>{r.vendor}</TableCell>
+                <TableCell>{r.barang}</TableCell>
+                <TableCell className='text-right'>
+                  {r.quantity} {r.unit}
+                </TableCell>
+                <TableCell className='text-right'>
+                  Rp {r.total.toLocaleString('id-ID')}
+                </TableCell>
+                <TableCell>
+                  <StatusBadge status={r.status} />
+                </TableCell>
+                <TableCell>
+                  <div className='flex gap-2'>
+                    {r.status === 'pending' && (
+                      <>
+                        <Button
+                          size='sm'
+                          className='bg-green-600 text-white hover:bg-green-700'
+                          onClick={() => handleApproveReject(r.id, 'A')}
+                        >
+                          <Check className='size-4' />
                         </Button>
-                        {item.status === "pending" && (
-                          <Button variant="ghost" size="sm" onClick={() => handleDelete(item)} title="Delete">
-                            <Trash2 className="size-4 text-destructive" />
-                          </Button>
-                        )}
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))
-              ) : (
-                <TableRow>
-                  <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
-                    No data found
-                  </TableCell>
-                </TableRow>
-              )}
-            </TableBody>
-          </Table>
-        </div>
+                        <Button
+                          size='sm'
+                          variant='destructive'
+                          onClick={() => handleApproveReject(r.id, 'R')}
+                        >
+                          <X className='size-4' />
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
       </Card>
 
-      {/* Add/Edit Dialog */}
+      {/* DIALOG CREATE */}
       <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-        <DialogContent className="bg-card border-border/50">
+        <DialogContent>
           <DialogHeader>
-            <DialogTitle className="text-foreground">
-              {selectedItem ? "View/Edit Pengadaan" : "Create New Pengadaan"}
-            </DialogTitle>
+            <DialogTitle>Create Pengadaan</DialogTitle>
           </DialogHeader>
-          <div className="space-y-4 py-4 max-h-[60vh] overflow-y-auto">
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="text-sm font-medium text-foreground">No. Pengadaan</label>
+
+          <div className='space-y-4'>
+            <select
+              className='w-full input'
+              value={vendorId}
+              onChange={e => setVendorId(e.target.value)}
+            >
+              <option value=''>Pilih Vendor</option>
+              {vendors.map(v => (
+                <option key={v.idvendor} value={v.idvendor}>
+                  {v.nama_vendor}
+                </option>
+              ))}
+            </select>
+
+            {items.map((item, i) => (
+              <div key={i} className='grid grid-cols-3 gap-2'>
+                <select
+                  className='input'
+                  value={item.idbarang}
+                  onChange={e => {
+                    const copy = [...items]
+                    copy[i].idbarang = e.target.value
+                    setItems(copy)
+                  }}
+                >
+                  <option value=''>Pilih Barang</option>
+                  {barangs.map(b => (
+                    <option key={b.idbarang} value={b.idbarang}>
+                      {b.nama}
+                    </option>
+                  ))}
+                </select>
+
                 <Input
-                  placeholder="e.g., PD-2025-001"
-                  value={formData.nomor}
-                  onChange={(e) => setFormData({ ...formData, nomor: e.target.value })}
-                  className="mt-1 bg-input border-border"
+                  type='number'
+                  min={1}
+                  value={item.jumlah}
+                  onChange={e => {
+                    const copy = [...items]
+                    copy[i].jumlah = Number(e.target.value)
+                    setItems(copy)
+                  }}
                 />
+
+                <Button
+                  variant='ghost'
+                  onClick={() =>
+                    setItems(items.filter((_, idx) => idx !== i))
+                  }
+                >
+                  <Trash2 className='size-4 text-destructive' />
+                </Button>
               </div>
-              <div>
-                <label className="text-sm font-medium text-foreground">Tanggal</label>
-                <Input
-                  type="date"
-                  value={formData.tanggal}
-                  onChange={(e) => setFormData({ ...formData, tanggal: e.target.value })}
-                  className="mt-1 bg-input border-border"
-                />
-              </div>
-            </div>
-            <div>
-              <label className="text-sm font-medium text-foreground">Vendor</label>
-              <Input
-                placeholder="Vendor name"
-                value={formData.vendor}
-                onChange={(e) => setFormData({ ...formData, vendor: e.target.value })}
-                className="mt-1 bg-input border-border"
-              />
-            </div>
-            <div>
-              <label className="text-sm font-medium text-foreground">Barang</label>
-              <Input
-                placeholder="Item name"
-                value={formData.barang}
-                onChange={(e) => setFormData({ ...formData, barang: e.target.value })}
-                className="mt-1 bg-input border-border"
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="text-sm font-medium text-foreground">Quantity</label>
-                <Input
-                  type="number"
-                  placeholder="Qty"
-                  value={formData.quantity}
-                  onChange={(e) => setFormData({ ...formData, quantity: e.target.value })}
-                  className="mt-1 bg-input border-border"
-                />
-              </div>
-              <div>
-                <label className="text-sm font-medium text-foreground">Unit</label>
-                <Input
-                  placeholder="Unit"
-                  value={formData.unit}
-                  onChange={(e) => setFormData({ ...formData, unit: e.target.value })}
-                  className="mt-1 bg-input border-border"
-                />
-              </div>
-            </div>
-            <div>
-              <label className="text-sm font-medium text-foreground">Harga Satuan (Rp)</label>
-              <Input
-                type="number"
-                placeholder="Price per unit"
-                value={formData.harga}
-                onChange={(e) => setFormData({ ...formData, harga: e.target.value })}
-                className="mt-1 bg-input border-border"
-              />
-            </div>
-            {formData.quantity && formData.harga && (
-              <Card className="p-4 bg-primary/5 border-primary/20">
-                <div className="flex justify-between items-center">
-                  <span className="text-foreground font-medium">Total:</span>
-                  <span className="text-lg font-bold text-primary">
-                    Rp{" "}
-                    {(
-                      (Number.parseInt(formData.quantity) || 0) * (Number.parseInt(formData.harga) || 0)
-                    ).toLocaleString("id-ID")}
-                  </span>
-                </div>
-              </Card>
-            )}
+            ))}
+
+            <Button
+              variant='outline'
+              onClick={() =>
+                setItems([...items, { idbarang: '', jumlah: 1 }])
+              }
+            >
+              + Tambah Barang
+            </Button>
           </div>
+
           <DialogFooter>
-            <Button variant="outline" onClick={() => setIsDialogOpen(false)}>
+            <Button variant='outline' onClick={() => setIsDialogOpen(false)}>
               Cancel
             </Button>
-            <Button onClick={handleSave}>{selectedItem ? "Update" : "Create"} Pengadaan</Button>
+            <Button onClick={handleSave}>Simpan</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
