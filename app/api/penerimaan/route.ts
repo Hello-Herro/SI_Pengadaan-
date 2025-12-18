@@ -1,56 +1,155 @@
-import { query } from "@/lib/db"
-import { NextResponse } from "next/server"
+import { db, query } from '@/lib/db'
+import { NextResponse } from 'next/server'
 
-export async function GET() {
+// GET /api/penerimaan
+export async function GET () {
   try {
     const rows = await query(`
-      SELECT * FROM view_penerimaan_lengkap
-      ORDER BY created_at DESC
+      SELECT
+        p.idpenerimaan,
+        p.created_at,
+        p.status,
+        pg.idpengadaan,
+        v.nama_vendor,
+        u.username
+      FROM penerimaan p
+      JOIN pengadaan pg ON pg.idpengadaan = p.idpengadaan
+      JOIN vendor v ON v.idvendor = pg.vendor_idvendor
+      JOIN user u ON u.iduser = p.iduser
+      ORDER BY p.created_at DESC
     `)
+
     return NextResponse.json(rows)
-  } catch (error: any) {
-    console.error("[Penerimaan API] Error fetching penerimaan:", error.message)
-    return NextResponse.json({ error: "Failed to fetch penerimaan" }, { status: 500 })
+  } catch (error) {
+    console.error('[GET PENERIMAAN]', error)
+    return NextResponse.json(
+      { error: 'Gagal mengambil data penerimaan' },
+      { status: 500 }
+    )
   }
 }
 
+// POST /api/penerimaan
 export async function POST(request: Request) {
+  const conn = await db.getConnection()
+
   try {
-    const body = await request.json()
-    const { status, idpengadaan, iduser } = body
-    const result = await query(
-      `INSERT INTO penerimaan (created_at, status, idpengadaan, iduser) VALUES (CURRENT_TIMESTAMP, ?, ?, ?)`,
-      [status, idpengadaan, iduser]
+    const { idpengadaan, iduser } = await request.json()
+
+    if (!idpengadaan || !iduser) {
+      return NextResponse.json(
+        { error: "Data tidak lengkap" },
+        { status: 400 }
+      )
+    }
+
+    // Cek pengadaan approved
+    const [pengadaan]: any = await conn.query(
+      `SELECT status FROM pengadaan WHERE idpengadaan = ?`,
+      [idpengadaan]
     )
-    const newId = (result as any[])[0]?.insertId || null
-    const newRows = await query(`SELECT * FROM view_penerimaan_lengkap WHERE idpenerimaan = ?`, [newId])
-    const newData = newRows[0] || null
-    return NextResponse.json({ id: newId, data: newData, message: "Penerimaan berhasil ditambahkan" }, { status: 201 })
-  } catch (error: any) {
-    console.error("[Penerimaan API] Error creating penerimaan:", error.message)
-    return NextResponse.json({ error: "Failed to create penerimaan" }, { status: 500 })
+
+    if (!pengadaan.length || pengadaan[0].status !== 'A') {
+      return NextResponse.json(
+        { error: "Pengadaan belum disetujui" },
+        { status: 400 }
+      )
+    }
+
+    await conn.beginTransaction()
+
+    // Insert header penerimaan
+    const [res]: any = await conn.query(
+      `INSERT INTO penerimaan (idpengadaan, iduser, status)
+       VALUES (?, ?, 'D')`,
+      [idpengadaan, iduser]
+    )
+
+    const idpenerimaan = res.insertId
+
+    // Copy detail pengadaan → detail penerimaan
+    await conn.query(
+      `INSERT INTO detail_penerimaan
+       (barang_idbarang, jumlah_terima, harga_satuan_terima, sub_total_terima, idpenerimaan)
+       SELECT
+         idbarang,
+         jumlah,
+         harga_satuan,
+         sub_total,
+         ?
+       FROM detail_pengadaan
+       WHERE idpengadaan = ?`,
+      [idpenerimaan, idpengadaan]
+    )
+
+    await conn.commit()
+
+    return NextResponse.json(
+      { message: "Penerimaan berhasil dibuat", idpenerimaan },
+      { status: 201 }
+    )
+
+  } catch (error) {
+    await conn.rollback()
+    console.error("[POST PENERIMAAN]", error)
+    return NextResponse.json(
+      { error: "Gagal membuat penerimaan" },
+      { status: 500 }
+    )
+  } finally {
+    conn.release()
   }
 }
 
+
+// PUT /api/penerimaan
 export async function PUT(request: Request) {
+  const conn = await db.getConnection()
+
   try {
-    const body = await request.json()
-    const { idpenerimaan, status } = body
+    const { idpenerimaan } = await request.json()
+
     if (!idpenerimaan) {
-      return NextResponse.json({ error: "ID wajib" }, { status: 400 })
+      return NextResponse.json(
+        { error: "ID penerimaan wajib" },
+        { status: 400 }
+      )
     }
-    const result = await query(
-      `UPDATE penerimaan SET status = ? WHERE idpenerimaan = ?`,
-      [status, idpenerimaan]
+
+    // Cek status penerimaan (PAKAI conn)
+    const [check]: any = await conn.query(
+      `SELECT status FROM penerimaan WHERE idpenerimaan = ?`,
+      [idpenerimaan]
     )
-    if (result.affectedRows === 0) {
-      return NextResponse.json({ error: "Penerimaan tidak ditemukan" }, { status: 404 })
+
+    if (!check.length) {
+      return NextResponse.json(
+        { error: "Penerimaan tidak ditemukan" },
+        { status: 404 }
+      )
     }
-    const updatedRows = await query(`SELECT * FROM view_penerimaan_lengkap WHERE idpenerimaan = ?`, [idpenerimaan])
-    const updatedData = updatedRows[0] || null
-    return NextResponse.json({ data: updatedData, message: "Penerimaan berhasil diupdate" }, { status: 200 })
-  } catch (error: any) {
-    console.error("[Penerimaan API] Error updating penerimaan:", error.message)
-    return NextResponse.json({ error: "Failed to update penerimaan" }, { status: 500 })
+
+    if (check[0].status === 'C') {
+      return NextResponse.json(
+        { error: "Penerimaan sudah selesai" },
+        { status: 400 }
+      )
+    }
+
+    // Jalankan SP (PAKAI conn)
+    await conn.query(`CALL sp_complete_penerimaan(?)`, [idpenerimaan])
+
+    return NextResponse.json({
+      message: "Penerimaan selesai & stok diperbarui"
+    })
+
+  } catch (error) {
+    console.error("[PUT PENERIMAAN]", error)
+    return NextResponse.json(
+      { error: "Gagal menyelesaikan penerimaan" },
+      { status: 500 }
+    )
+  } finally {
+    conn.release()
   }
 }

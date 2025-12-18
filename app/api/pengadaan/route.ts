@@ -1,7 +1,7 @@
-import { db, query } from "@/lib/db"
-import { NextResponse } from "next/server"
+import { db, query } from '@/lib/db'
+import { NextResponse } from 'next/server'
 
-export async function GET() {
+export async function GET () {
   try {
     const rows = await query(`
       SELECT *
@@ -11,15 +11,15 @@ export async function GET() {
 
     return NextResponse.json(rows)
   } catch (error: any) {
-    console.error("[GET PENGADAAN]", error)
+    console.error('[GET PENGADAAN]', error)
     return NextResponse.json(
-      { error: "Gagal mengambil data pengadaan" },
+      { error: 'Gagal mengambil data pengadaan' },
       { status: 500 }
     )
   }
 }
 
-export async function POST(request: Request) {
+export async function POST (request: Request) {
   const conn = await db.getConnection()
 
   try {
@@ -27,7 +27,7 @@ export async function POST(request: Request) {
 
     if (!items || items.length === 0) {
       return NextResponse.json(
-        { error: "Item pengadaan wajib diisi" },
+        { error: 'Item pengadaan wajib diisi' },
         { status: 400 }
       )
     }
@@ -45,7 +45,7 @@ export async function POST(request: Request) {
       )
 
       if (barang.length === 0) {
-        throw new Error("Barang tidak valid")
+        throw new Error('Barang tidak valid')
       }
 
       const harga = barang[0].harga
@@ -92,31 +92,24 @@ export async function POST(request: Request) {
     )
 
     return NextResponse.json(
-      { message: "Pengadaan berhasil dibuat", data: newData[0] },
+      { message: 'Pengadaan berhasil dibuat', data: newData[0] },
       { status: 201 }
     )
-
   } catch (error: any) {
     await conn.rollback()
-    console.error("[POST PENGADAAN]", error.message)
-    return NextResponse.json(
-      { error: error.message },
-      { status: 500 }
-    )
+    console.error('[POST PENGADAAN]', error.message)
+    return NextResponse.json({ error: error.message }, { status: 500 })
   } finally {
     conn.release()
   }
 }
 
-export async function PUT(request: Request) {
+export async function PUT (request: Request) {
   try {
     const { idpengadaan, status } = await request.json()
 
     if (!idpengadaan || !['A', 'R'].includes(status)) {
-      return NextResponse.json(
-        { error: "Status tidak valid" },
-        { status: 400 }
-      )
+      return NextResponse.json({ error: 'Status tidak valid' }, { status: 400 })
     }
 
     // hanya boleh update jika masih Pending
@@ -125,28 +118,23 @@ export async function PUT(request: Request) {
       [idpengadaan]
     )
 
-    if (!check.length || check[0].status !== 'P') {
+    if (!check.length || check[0].status.trim() !== 'P') {
       return NextResponse.json(
-        { error: "Pengadaan tidak bisa diubah" },
+        { error: 'Pengadaan tidak bisa diubah' },
         { status: 400 }
       )
     }
 
-    await query(
-      `UPDATE pengadaan SET status = ? WHERE idpengadaan = ?`,
-      [status, idpengadaan]
-    )
+    await query(`UPDATE pengadaan SET status = ? WHERE idpengadaan = ?`, [
+      status,
+      idpengadaan
+    ])
 
     return NextResponse.json({
-      message: status === 'A'
-        ? "Pengadaan disetujui"
-        : "Pengadaan ditolak"
+      message: status === 'A' ? 'Pengadaan disetujui' : 'Pengadaan ditolak'
     })
   } catch (error) {
-    console.error("[APPROVE PENGADAAN]", error)
-    return NextResponse.json(
-      { error: "Gagal update status" },
-      { status: 500 }
-    )
+    console.error('[APPROVE PENGADAAN]', error)
+    return NextResponse.json({ error: 'Gagal update status' }, { status: 500 })
   }
 }
